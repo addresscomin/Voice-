@@ -1,0 +1,63 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Gradle project (settings.gradle.kts) repo me kahin bhi ho -- root me, kisi sub-folder me
+      # (jaise Sarthi/), ya agar sirf Sarthi.zip upload hui hai to usko unzip karke -- ye step
+      # uska folder dhundh ke next steps ko de deta hai.
+      - name: Find Gradle project folder
+        id: proj
+        run: |
+          find_proj() {
+            if [ -f settings.gradle.kts ] || [ -f settings.gradle ]; then
+              echo .
+              return
+            fi
+            f=$(find . -mindepth 2 -maxdepth 3 \( -name settings.gradle.kts -o -name settings.gradle \) -not -path './.git/*' | sort | head -n 1)
+            if [ -n "$f" ]; then
+              dirname "$f"
+            fi
+          }
+
+          dir=$(find_proj)
+
+          if [ -z "$dir" ]; then
+            for z in ./*.zip; do
+              [ -f "$z" ] || continue
+              echo "Project zip me mila, unzip kar raha hu: $z"
+              unzip -q -n "$z"
+            done
+            dir=$(find_proj)
+          fi
+
+          if [ -z "$dir" ]; then
+            echo "::error::settings.gradle.kts repo me (ya kisi zip me) nahi mila. Repo ke files ye hain:"
+            find . -maxdepth 3 -not -path './.git/*' | sort
+            exit 1
+          fi
+
+          echo "Gradle project folder: $dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sarthi-APK
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
